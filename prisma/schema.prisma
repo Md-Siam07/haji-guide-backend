@@ -1,0 +1,196 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  HAJI
+  AGENCY
+  ADMIN
+}
+
+enum AgencyStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  SUSPENDED
+}
+
+enum PackageType {
+  HAJJ
+  UMRAH
+}
+
+enum PackageStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+enum FlightType {
+  DIRECT
+  TRANSIT
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ComplaintCategory {
+  TICKET
+  HOTEL
+  FOOD
+  GUIDE
+  BEHAVIOR
+  REFUND
+  OTHER
+}
+
+enum ComplaintStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+model User {
+  id         String      @id @default(uuid())
+  email      String      @unique
+  name       String?
+  role       Role        @default(HAJI)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  agency     Agency?
+  reviews    Review[]
+  complaints Complaint[]
+}
+
+model OtpCode {
+  id         String    @id @default(uuid())
+  email      String
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email, createdAt])
+}
+
+model Agency {
+  id               String       @id @default(uuid())
+  ownerId          String       @unique
+  owner            User         @relation(fields: [ownerId], references: [id])
+  name             String
+  licenseNumber    String       @unique
+  haabMember       Boolean      @default(false)
+  address          String
+  city             String
+  phone            String
+  description      String?
+  foundedYear      Int?
+  totalKafilaCount Int          @default(0)
+  totalHajisServed Int          @default(0)
+  status           AgencyStatus @default(PENDING)
+  verifiedAt       DateTime?
+  statusReason     String?
+  ratingAvg        Float        @default(0)
+  reviewCount      Int          @default(0)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  packages         Package[]
+  reviews          Review[]
+  complaints       Complaint[]
+
+  @@index([status, city])
+}
+
+model Package {
+  id                String        @id @default(uuid())
+  agencyId          String
+  agency            Agency        @relation(fields: [agencyId], references: [id])
+  title             String
+  type              PackageType
+  status            PackageStatus @default(DRAFT)
+  priceBdt          Int
+  departureDate     DateTime
+  returnDate        DateTime
+  durationDays      Int
+  departureCity     String
+  airline           String
+  flightType        FlightType
+  baggageKg         Int?
+  makkahHotel       String
+  makkahDistanceM   Int
+  madinahHotel      String
+  madinahDistanceM  Int
+  mealsIncluded     Boolean       @default(false)
+  foodType          String?
+  roomSharing       Int
+  groupSize         Int
+  guideCount        Int
+  womenOnly         Boolean       @default(false)
+  familyFriendly    Boolean       @default(false)
+  wheelchairFriendly Boolean      @default(false)
+  elderlyFriendly   Boolean       @default(false)
+  inclusions        String[]
+  exclusions        String[]
+  reviews           Review[]
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([status, departureDate])
+  @@index([agencyId])
+  @@index([priceBdt])
+}
+
+model Review {
+  id             String       @id @default(uuid())
+  agencyId       String
+  agency         Agency       @relation(fields: [agencyId], references: [id])
+  packageId      String?
+  package        Package?     @relation(fields: [packageId], references: [id])
+  authorId       String
+  author         User         @relation(fields: [authorId], references: [id])
+  ratingTicket   Int
+  ratingHotel    Int
+  ratingFood     Int
+  ratingGuide    Int
+  ratingBehavior Int
+  ratingRefund   Int?
+  overall        Float
+  comment        String
+  proofPath      String
+  status         ReviewStatus @default(PENDING)
+  moderationNote String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([agencyId, authorId])
+  @@index([agencyId, status])
+}
+
+model Complaint {
+  id             String            @id @default(uuid())
+  agencyId       String
+  agency         Agency            @relation(fields: [agencyId], references: [id])
+  authorId       String
+  author         User              @relation(fields: [authorId], references: [id])
+  category       ComplaintCategory
+  description    String
+  evidencePaths  String[]
+  status         ComplaintStatus   @default(OPEN)
+  resolutionNote String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@index([agencyId, status])
+  @@index([authorId])
+}

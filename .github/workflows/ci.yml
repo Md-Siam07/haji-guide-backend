@@ -1,0 +1,107 @@
+name: CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck, test, build, smoke test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hajj
+          POSTGRES_PASSWORD: hajj
+          POSTGRES_DB: hajj
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hajj"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://hajj:hajj@localhost:5432/hajj
+      DIRECT_URL: postgresql://hajj:hajj@localhost:5432/hajj
+      SHADOW_DATABASE_URL: postgresql://hajj:hajj@localhost:5432/shadow
+      JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+      - name: Migrations are committed and match schema.prisma
+        run: |
+          if [ ! -d prisma/migrations ]; then
+            echo "::error::prisma/migrations is missing. Run 'npx prisma migrate dev --name init' locally and commit the folder."
+            exit 1
+          fi
+          PGPASSWORD=hajj psql -h localhost -U hajj -d hajj -c 'CREATE DATABASE shadow'
+          npx prisma migrate diff \
+            --from-migrations prisma/migrations \
+            --to-schema-datamodel prisma/schema.prisma \
+            --shadow-database-url "$SHADOW_DATABASE_URL" \
+            --exit-code
+
+      - name: Apply migrations to the CI database
+        run: npx prisma migrate deploy
+
+      - name: Smoke test the built API
+        run: |
+          node dist/main.js > api.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3001/api/health && break
+            sleep 1
+          done
+          curl -sf http://localhost:3001/api/health
+          curl -sf http://localhost:3001/api/packages | grep -q '"items"'
+          curl -sf http://localhost:3001/api/agencies | grep -q '"items"'
+        # On failure the API log explains why
+      - name: API log
+        if: failure()
+        run: cat api.log || true
+
+  deploy:
+    name: Migrate database and deploy to Render
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+
+      - name: Apply database migrations (Neon, direct connection)
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: ${{ secrets.DIRECT_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+
+      - name: Trigger Render deploy
+        run: curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+
+      - name: Wait for the new version to be healthy (optional)
+        if: vars.API_URL != ''
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf "${{ vars.API_URL }}/api/health"; then echo; echo "API is healthy"; exit 0; fi
+            echo "waiting for API..."; sleep 20
+          done
+          echo "::error::API did not become healthy in time"; exit 1

@@ -1,0 +1,32 @@
+# Render Blueprint. Create it from the Render dashboard: New > Blueprint > pick this repo.
+# autoDeploy is OFF on purpose: GitHub Actions deploys only after tests and migrations pass.
+services:
+  - type: web
+    name: haji-guide-api
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
+    startCommand: node dist/main.js
+    healthCheckPath: /api/health
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL     # Neon POOLED connection string
+        sync: false
+      - key: CLOUDINARY_URL
+        sync: false
+      # Render's free plan blocks SMTP, so production sends login codes through Brevo's HTTPS API.
+      - key: MAIL_DRIVER
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM_EMAIL
+        sync: false
+      - key: MAIL_FROM_NAME
+        value: Haji Guide
